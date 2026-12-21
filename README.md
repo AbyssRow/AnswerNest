@@ -5,7 +5,7 @@
   <span>支持 OCS 网课助手的 AI 题库管理软件</span>
 </div>
 
-> AnswerNest 基于 [Miaozeqiu/ZError](https://github.com/Miaozeqiu/ZError) 修改而来，遵循 MIT 许可证。感谢原作者的开源工作。
+> AnswerNest 基于 [Miaozeqiu/ZError](https://github.com/Miaozeqiu/ZError) 修改而来。上游代码保留 MIT 许可，AbyssRow 的原创改动采用 [MITNC-1.0](LICENSE)。感谢原作者的开源工作。
 
 ## 项目简介
 
@@ -128,4 +128,6 @@ npm run tauri:build:mac -- --target aarch64-apple-darwin --config '{"bundle":{"m
 
 ## 许可证
 
-本项目采用 MIT 许可证，保留上游 ZError 的版权声明，见 [LICENSE](LICENSE)。
+ZError 上游代码继续采用 MIT 许可。AbyssRow 拥有版权的新增内容和修改采用 MIT + NO CLAUDE License（MITNC-1.0）。第三方材料沿用各自的许可。此前已授予的 MIT 许可继续有效。
+
+两份许可的适用范围和全文见 [LICENSE](LICENSE)。

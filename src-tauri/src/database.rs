@@ -1118,9 +1118,9 @@ pub async fn copy_question(question_id: i64, target_folder_id: i64) -> Result<()
         .map_err(|e| format!("{}", e))?;
 
     conn.execute(
-        "INSERT INTO AIResponses (Question, Options, Answer, QuestionType, FolderId, IsAi, IsPendingCorrection, ImageHash, CreateTime)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
-        rusqlite::params![q, o, a, qt, actual_target_id, ia, ipc, ih],
+        "INSERT INTO AIResponses (Question, Options, Answer, QuestionType, FolderId, IsAi, IsPendingCorrection, ImageHash, ImagesJson, CreateTime)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT ImagesJson FROM AIResponses WHERE Id = ?), datetime('now'))",
+        rusqlite::params![q, o, a, qt, actual_target_id, ia, ipc, ih, question_id],
     ).map_err(|e| format!("{}", e))?;
 
     Ok(())
@@ -1670,19 +1670,49 @@ pub fn get_ai_response_by_id(
     Ok(row)
 }
 
+// Keep large data URLs out of ordinary list, export and matching queries.
+#[tauri::command]
+pub async fn get_question_images(ids: Vec<i64>) -> Result<HashMap<i64, Vec<String>>, String> {
+    let conn = get_conn()?;
+    let mut stmt = conn.prepare("SELECT ImagesJson FROM AIResponses WHERE Id = ?")
+        .map_err(|e| e.to_string())?;
+    let mut result = HashMap::new();
+    for id in ids {
+        let raw: Option<String> = stmt.query_row([id], |row| row.get(0))
+            .optional().map_err(|e| e.to_string())?.flatten();
+        if let Some(images) = raw.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()) {
+            result.insert(id, images);
+        }
+    }
+    Ok(result)
+}
+
+// Older versions saved only the fingerprint. Restore the attachment on an exact hit.
+pub fn restore_question_images(id: i64, hash: &str, images: &[String]) -> Result<(), String> {
+    let conn = get_conn()?;
+    let json = serde_json::to_string(images).map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE AIResponses SET ImagesJson = ? WHERE Id = ? AND ImageHash = ? AND ImagesJson IS NULL",
+        rusqlite::params![json, id, hash],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn insert_ai_response(
     question: &str,
     answer: &str,
     options: Option<String>,
     question_type: Option<String>,
     is_ai: bool,
-    image_hash: Option<&str>,
+    images: &[String],
 ) -> Result<i64, String> {
     if answer.trim().is_empty() {
         return Err("AI处理结果答案为空，不保存题目".to_string());
     }
 
-    let image_hash = image_hash.filter(|h| !h.is_empty());
+    let image_hash = images_fingerprint(images);
+    let images_json = image_hash.as_ref().map(|_| serde_json::to_string(images))
+        .transpose().map_err(|e| e.to_string())?;
     let conn = get_conn()?;
     let folder_id = get_configured_save_folder_id(&conn);
     let folder_name: String = conn
@@ -1694,8 +1724,8 @@ pub fn insert_ai_response(
         .unwrap_or_else(|_| "默认文件夹".to_string());
 
     conn.execute(
-        "INSERT INTO AIResponses (Question, Answer, Options, QuestionType, IsAi, IsPendingCorrection, CreateTime, FolderId, FolderName, ImageHash) VALUES (?, ?, ?, ?, ?, 0, datetime('now'), ?, ?, ?)",
-        rusqlite::params![question, answer, options, question_type, is_ai, folder_id, folder_name, image_hash],
+        "INSERT INTO AIResponses (Question, Answer, Options, QuestionType, IsAi, IsPendingCorrection, CreateTime, FolderId, FolderName, ImageHash, ImagesJson) VALUES (?, ?, ?, ?, ?, 0, datetime('now'), ?, ?, ?, ?)",
+        rusqlite::params![question, answer, options, question_type, is_ai, folder_id, folder_name, image_hash, images_json],
     ).map_err(|e| format!("{}", e))?;
 
     Ok(conn.last_insert_rowid())
@@ -1922,6 +1952,14 @@ pub fn init_database_schema(db_path: &str) -> Result<(), String> {
         &mut ai_response_columns,
         "ImageHash",
         "ALTER TABLE AIResponses ADD COLUMN ImageHash TEXT",
+        &[],
+    )?;
+
+    ensure_column(
+        &conn,
+        &mut ai_response_columns,
+        "ImagesJson",
+        "ALTER TABLE AIResponses ADD COLUMN ImagesJson TEXT",
         &[],
     )?;
 

@@ -156,7 +156,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import type { AIResponse } from '../../services/database'
-import { splitQuestionImageParts, fetchQuestionImageBase64, shouldInvertTransparentDarkImage } from '../../utils/questionImage'
+import { useQuestionImages, splitQuestionImageParts, fetchQuestionImageBase64, shouldInvertTransparentDarkImage } from '../../utils/questionImage'
 import type { QuestionImagePart as Part } from '../../utils/questionImage'
 
 interface Props {
@@ -192,9 +192,11 @@ const emit = defineEmits<{
 const imageSrcMap = ref<Record<string, string>>({})
 const blackOnlyMap = ref<Record<string, boolean>>({})
 
-const contentParts = computed<Part[]>(() => splitQuestionImageParts(props.question?.question || ''))
-const optionsParts = computed<Part[]>(() => splitQuestionImageParts(props.question?.options || ''))
-const answerParts = computed<Part[]>(() => splitQuestionImageParts(props.question?.answer || ''))
+const attachments = useQuestionImages(() => props.question ? [props.question] : [])
+const images = computed(() => props.question ? attachments.value[props.question.id] : undefined)
+const contentParts = computed<Part[]>(() => splitQuestionImageParts(props.question?.question || '', images.value))
+const optionsParts = computed<Part[]>(() => splitQuestionImageParts(props.question?.options || '', images.value))
+const answerParts = computed<Part[]>(() => splitQuestionImageParts(props.question?.answer || '', images.value))
 
 const formatCompactTime = (timeStr?: string) => {
   if (!timeStr) return '未知'
@@ -216,7 +218,7 @@ const imageUrls = computed(() => {
   return Array.from(new Set([...qUrls, ...oUrls, ...aUrls]))
 })
 
-const imgSrc = (u: string) => imageSrcMap.value[u]
+const imgSrc = (u: string) => /^data:image\//i.test(u) ? u : imageSrcMap.value[u]
 const invertClass = (u: string) => blackOnlyMap.value[u] ? 'invert-on-dark' : ''
 
 const questionTextarea = ref<HTMLTextAreaElement | null>(null)
@@ -422,6 +424,7 @@ const fetchImages = async (urls: string[]) => {
   if (!urls.length) { imageSrcMap.value = {}; return }
   const unique = Array.from(new Set(urls))
   for (const url of unique) {
+    if (/^data:image\//i.test(url)) continue
     try {
       const dataUrl = await fetchQuestionImageBase64(url)
       imageSrcMap.value = { ...imageSrcMap.value, [url]: dataUrl }
@@ -439,7 +442,7 @@ const analyzeImage = async (url: string, src: string) => {
   } catch {}
 }
 
-watch(() => [props.question?.question, props.question?.options, props.question?.answer], async () => {
+watch(imageUrls, async () => {
   imageSrcMap.value = {}
   await fetchImages(imageUrls.value)
   requestAnimationFrame(() => updateScrollbarThumb())

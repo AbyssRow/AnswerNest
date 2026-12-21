@@ -274,6 +274,7 @@ pub fn run() {
             search_questions_fuzzy,
             get_folders,
             get_ai_responses,
+            get_question_images,
             get_paginated_questions,
             get_questions_recursive,
             get_pending_correction_questions,

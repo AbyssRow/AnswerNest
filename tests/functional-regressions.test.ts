@@ -190,3 +190,12 @@ test('manual settings save waits for disk, preserves write order, and reports wr
     environmentDetector.resetCache()
   }
 })
+
+test('OCS placeholders preserve original image indices and fall back to literal text', async () => {
+  const { splitQuestionImageParts } = await import('../src/utils/questionImage')
+  const images = ['data:image/png;base64,AAAA', '', 'https://example.org/a.png', 'javascript:alert(1)']
+  const parts = splitQuestionImageParts('看[图片3][图片1]和[图片1][图片2][图片4][图片9]', images)
+  assert.deepEqual(parts.filter(p => p.type === 'image').map(p => p.url), [images[2], images[0], images[0]])
+  assert.equal(parts.map(p => p.text).join(''), '看和[图片2][图片4][图片9]')
+  assert.deepEqual(splitQuestionImageParts('[图片1]'), [{ type: 'text', text: '[图片1]' }])
+})

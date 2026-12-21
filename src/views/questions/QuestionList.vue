@@ -215,23 +215,19 @@
               </td>
               <td class="col-question">
                 <div class="cell-question">
-                  <template v-if="isSearchMode && searchTerm">
-                    <span v-html="highlightSearchTerm(question.question)"></span>
-                  </template>
-                  <template v-else>
-                    <template v-for="(part, i) in getContentParts(question.question)" :key="question.id + '-' + i">
-                      <span v-if="part.type === 'text'">{{ part.text }}</span>
-                      <img v-else-if="imgSrc(part.url as string)" :src="imgSrc(part.url as string)"
-                        @load="scheduleScrollableCellUpdate"
-                        :class="['list-image', invertClass(part.url as string)]" />
-                      <span v-else class="image-loading">[图片加载中]</span>
-                    </template>
+                  <template v-for="(part, i) in getContentParts(question.question, question.id)" :key="question.id + '-' + i">
+                    <span v-if="part.type === 'text' && isSearchMode && searchTerm" v-html="highlightSearchTerm(part.text || '')"></span>
+                    <span v-else-if="part.type === 'text'">{{ part.text }}</span>
+                    <img v-else-if="imgSrc(part.url as string)" :src="imgSrc(part.url as string)"
+                      @load="scheduleScrollableCellUpdate"
+                      :class="['list-image', invertClass(part.url as string)]" />
+                    <span v-else class="image-loading">[图片加载中]</span>
                   </template>
                 </div>
               </td>
               <td class="col-options">
                 <div class="cell-question">
-                  <template v-for="(part, i) in getContentParts(question.options || '')"
+                  <template v-for="(part, i) in getContentParts(question.options || '', question.id)"
                     :key="'opt-' + question.id + '-' + i">
                     <span v-if="part.type === 'text'">{{ part.text }}</span>
                     <img v-else-if="imgSrc(part.url as string)" :src="imgSrc(part.url as string)"
@@ -244,7 +240,7 @@
               <td class="col-answer">
                 <span v-if="!question.answer">暂无答案</span>
                 <div v-else class="cell-answer">
-                  <template v-for="(part, i) in getContentParts(question.answer)" :key="'ans-' + question.id + '-' + i">
+                  <template v-for="(part, i) in getContentParts(question.answer, question.id)" :key="'ans-' + question.id + '-' + i">
                     <span
                       v-if="part.type === 'text' && isSearchMode && searchTerm"
                       v-html="highlightSearchTerm(part.text || '')"
@@ -309,7 +305,7 @@ import { writeFile } from '@tauri-apps/plugin-fs';
 import { generateExportData, type ExportFormat } from '../../utils/exporter';
 import { parseSoftwareExportedFile } from '../../utils/importer';
 import { highlightText } from '../../utils/highlightText';
-import { splitQuestionImageParts, fetchQuestionImageBase64, shouldInvertTransparentDarkImage } from '../../utils/questionImage';
+import { useQuestionImages, splitQuestionImageParts, fetchQuestionImageBase64, shouldInvertTransparentDarkImage } from '../../utils/questionImage';
 import type { QuestionImagePart as Part } from '../../utils/questionImage';
 import { emit as tauriEmit } from '@tauri-apps/api/event';
 import QuestionContextMenu from './QuestionContextMenu.vue';
@@ -567,19 +563,20 @@ const _imageCache = new Map<string, string>()
 const imageSrcMap = ref<Record<string, string>>({})
 const blackOnlyMap = ref<Record<string, boolean>>({})
 
-const getContentParts = (text: string): Part[] => splitQuestionImageParts(text || '')
+const attachments = useQuestionImages(() => questions.value)
+const getContentParts = (text: string, id: number): Part[] => splitQuestionImageParts(text || '', attachments.value[id])
 
-const imgSrc = (u: string) => imageSrcMap.value[u]
+const imgSrc = (u: string) => /^data:image\//i.test(u) ? u : imageSrcMap.value[u]
 const invertClass = (u: string) => blackOnlyMap.value[u] ? 'invert-on-dark' : ''
 
 const visibleImageUrls = computed(() => {
   const urls: string[] = []
   for (const q of questions.value) {
-    const partsQ = getContentParts(q.question || '')
+    const partsQ = getContentParts(q.question || '', q.id)
     for (const p of partsQ) if (p.type === 'image' && p.url) urls.push(p.url)
-    const partsO = getContentParts(q.options || '')
+    const partsO = getContentParts(q.options || '', q.id)
     for (const p of partsO) if (p.type === 'image' && p.url) urls.push(p.url)
-    const partsA = getContentParts(q.answer || '')
+    const partsA = getContentParts(q.answer || '', q.id)
     for (const p of partsA) if (p.type === 'image' && p.url) urls.push(p.url)
   }
   return Array.from(new Set(urls))
@@ -588,6 +585,7 @@ const visibleImageUrls = computed(() => {
 const fetchImages = async (urls: string[]) => {
   if (!urls.length) { imageSrcMap.value = {}; return }
   for (const url of urls) {
+    if (/^data:image\//i.test(url)) continue
     // 先查模块级缓存
     if (_imageCache.has(url)) {
       const cachedDataUrl = _imageCache.get(url)!
@@ -635,7 +633,7 @@ const scheduleScrollableCellUpdate = () => {
   })
 }
 
-watch(questions, async () => {
+watch(visibleImageUrls, async () => {
   imageSrcMap.value = {}
   await fetchImages(visibleImageUrls.value)
   scheduleScrollableCellUpdate()
@@ -840,7 +838,7 @@ defineExpose({
 
 const questionHasImages = (question: AIResponse) => {
   return [question.question, question.options, question.answer].some(text =>
-    getContentParts(text || '').some(part => part.type === 'image')
+    getContentParts(text || '', question.id).some(part => part.type === 'image')
   );
 };
 

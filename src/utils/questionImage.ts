@@ -1,4 +1,4 @@
-import { shallowRef } from 'vue'
+import { shallowRef, watch } from 'vue'
 
 export interface QuestionImagePart {
   type: 'text' | 'image'
@@ -302,10 +302,45 @@ export const extractQuestionImageUrls = (text: string): string[] => extractQuest
   getQuestionImageAlgorithm(),
 )
 
-export const splitQuestionImageParts = (text: string): QuestionImagePart[] => splitQuestionImagePartsByAlgorithm(
-  text,
-  getQuestionImageAlgorithm(),
-)
+const inlineImage = /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,.+/i
+
+export const splitQuestionImageParts = (text: string, images: string[] = []): QuestionImagePart[] => {
+  const split = (value: string) => splitQuestionImagePartsByAlgorithm(value, getQuestionImageAlgorithm())
+  if (!images.length) return split(text)
+  const parts: QuestionImagePart[] = []
+  let start = 0
+  for (const match of text.matchAll(/\[图片([1-9]\d*)\]/g)) {
+    const url = images[Number(match[1]) - 1]?.trim()
+    if (!url || !(inlineImage.test(url) || /^https?:\/\//i.test(url))) continue
+    if (match.index! > start) parts.push(...split(text.slice(start, match.index)))
+    parts.push({ type: 'image', url })
+    start = match.index! + match[0].length
+  }
+  if (start < text.length) parts.push(...split(text.slice(start)))
+  return parts
+}
+
+// Only fetch attachments for visible questions, never a whole folder or export.
+export const useQuestionImages = (rows: () => Array<{ id: number; question: string; options?: string; answer?: string }>) => {
+  const attachments = shallowRef<Record<number, string[]>>({})
+  watch(rows, async (questions, _, onCleanup) => {
+    let stale = false
+    onCleanup(() => { stale = true })
+    attachments.value = {}
+    const ids = questions.filter(q => [q.question, q.options, q.answer].some(
+      value => value && /\[图片[1-9]\d*\]/.test(value),
+    )).map(q => q.id)
+    if (!ids.length) return
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const result = await invoke<Record<number, string[]>>('get_question_images', { ids })
+      if (!stale) attachments.value = result
+    } catch (err) {
+      console.warn('未能加载题目附件', err)
+    }
+  }, { immediate: true })
+  return attachments
+}
 
 let tauriInvoke: typeof import('@tauri-apps/api/core').invoke | null = null
 const darkModeInvertSampleSize = 32

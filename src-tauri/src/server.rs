@@ -169,6 +169,76 @@ fn escape_html(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+// The question has already been HTML-escaped by build_query_data. Never treat
+// caller-provided markup as HTML or expand a large data URL without a bound.
+fn render_ocs_images(question: &str, images: &[String]) -> String {
+    if images.is_empty() || !question.contains("[图片") {
+        return question.to_owned();
+    }
+    let mut budget = 16 * 1024 * 1024;
+    let mut html = String::with_capacity(question.len());
+    for chunk in question.split_inclusive(']') {
+        let Some((prefix, number)) = chunk.strip_suffix(']').and_then(|s| s.rsplit_once("[图片"))
+        else {
+            html.push_str(chunk);
+            continue;
+        };
+        let src = number
+            .parse::<usize>()
+            .ok()
+            .filter(|n| n.to_string() == number)
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| images.get(i))
+            .map(|s| s.trim())
+            .unwrap_or("");
+        let allowed = src.starts_with("https://")
+            || src.starts_with("http://")
+            || matches!(src.split_once(','),
+                Some(("data:image/png;base64" | "data:image/jpeg;base64" |
+                      "data:image/jpg;base64" | "data:image/webp;base64" |
+                      "data:image/gif;base64" | "data:image/avif;base64", data)) if !data.is_empty() && data.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')));
+        if !allowed || src.len() > budget {
+            html.push_str(chunk);
+            continue;
+        }
+        budget -= src.len();
+        html.push_str(prefix);
+        // OCS 5.10.7 transformImgLinkOfQuestion unwraps <img> into text
+        // and only reconstructs HTTP links. A disabled image input displays
+        // a data URL at its native size without acting as a submit button.
+        if src.starts_with("data:") {
+            html.push_str(&format!(r#"<input type="image" disabled src="{src}" alt="图片{number}" style="max-width:100%;height:auto;opacity:1;pointer-events:none">"#));
+        } else {
+            html.push_str(&format!(r#"<img src="{}" alt="图片{number}" style="max-width:100%;height:auto" referrerpolicy="no-referrer">"#, escape_html(src)));
+        }
+    }
+    html
+}
+
+#[test]
+fn ocs_images_are_one_based_escaped_and_bounded() {
+    let images = vec![
+        "data:image/png;base64,AAAA".into(),
+        "https://example.com/a?x=1&y=2".into(),
+        "javascript:alert(1)".into(),
+    ];
+    let html = render_ocs_images("选[图片2][图片1][图片0][图片3][图片4]", &images);
+    assert!(html.starts_with("选<img src=\"https://example.com/a?x=1&amp;y=2\""));
+    assert!(html.contains(r#"<input type="image" disabled src="data:image/png;base64,AAAA""#));
+    assert_eq!(render_ocs_images("[图片1]", &["data:image/png;base64,AA\"".into()]), "[图片1]");
+    assert!(html.ends_with("[图片0][图片3][图片4]"));
+    assert_eq!(render_ocs_images("[图片1]", &[]), "[图片1]");
+    let attack = render_ocs_images("[图片1]", &["https://example.com/\" onerror=\"x".into()]);
+    assert!(!attack.contains("\" onerror="));
+    assert_eq!(
+        render_ocs_images(
+            "[图片1]",
+            &[format!("https://{}", "x".repeat(16 * 1024 * 1024))]
+        ),
+        "[图片1]"
+    );
+}
+
 fn build_pending_correction_button(origin: &str, question_id: i64, is_pending_correction: bool) -> String {
     if question_id <= 0 {
         return String::new();
@@ -422,7 +492,6 @@ async fn wait_and_store_ai_answer(
                 return (status, QueryResponse::error(err_msg));
             }
 
-            let image_hash = images_fingerprint(&request.images);
             let mut extracted_answer = extract_answer_from_json(&model_content);
             if model_content.contains("题目不完整,无法确定具体问题.") {
                 extracted_answer = String::new();
@@ -456,7 +525,7 @@ async fn wait_and_store_ai_answer(
                     request.options.clone(),
                     request.query_type.clone(),
                     true,
-                    image_hash.as_deref(),
+                    &request.images,
                 ) {
                     Ok(id) => {
                         println!("✅ AI response stored to database");
@@ -508,6 +577,11 @@ async fn resolve_query_with_same_question_check(
     match query_database_exact(&request.title, request.options.as_deref(), image_hash.as_deref()).await {
         Ok(exact_hits) if !exact_hits.is_empty() => {
             println!("✅ 精确匹配命中: {} 条", exact_hits.len());
+            if let Some(hash) = image_hash.as_deref() {
+                if let Err(e) = crate::database::restore_question_images(exact_hits[0].id, hash, &request.images) {
+                    eprintln!("Failed to restore question images: {e}");
+                }
+            }
             let data_list: Vec<QueryData> = exact_hits
                 .into_iter()
                 .map(|m| {
@@ -595,7 +669,7 @@ async fn resolve_query_with_same_question_check(
                                 request.options.clone(),
                                 request.query_type.clone(),
                                 matched.is_ai,
-                                image_hash.as_deref(),
+                                &request.images,
                             ) {
                                 Ok(id) => {
                                     println!(
@@ -646,7 +720,7 @@ async fn resolve_query_with_same_question_check(
                                 request.options.clone(),
                                 request.query_type.clone(),
                                 matched.is_ai,
-                                image_hash.as_deref(),
+                                &request.images,
                             ) {
                                 Ok(id) => id,
                                 Err(_) => matched.id,
@@ -837,7 +911,7 @@ pub async fn start_server(
                 let request_id_task = request_id.clone();
                 let request_origin_task = request_origin;
                 let join = tokio::spawn(async move {
-                    let result = resolve_query_with_same_question_check(
+                    let mut result = resolve_query_with_same_question_check(
                         &logger_task,
                         app_task.as_ref(),
                         &request_task,
@@ -869,6 +943,10 @@ pub async fn start_server(
                         response_time,
                         Some(serde_json::to_string(&result.1).unwrap_or_default()),
                     );
+                    // Only the first result goes to OCS. Keep image data out of logs and SSE.
+                    if let Some(item) = result.1.data.as_mut().and_then(|items| items.first_mut()) {
+                        item.question = render_ocs_images(&item.question, &request_task.images);
+                    }
                     result
                 });
 

@@ -3,7 +3,18 @@ import test from 'node:test'
 import * as XLSX from 'xlsx'
 import { parseQuestionTable } from '../src/utils/questionTable'
 import { highlightText } from '../src/utils/highlightText'
-import { loadQuestionImages, waitForAttachment } from '../src/utils/questionAttachments'
+import { labelQuestionImages, loadQuestionImages, waitForAttachment } from '../src/utils/questionAttachments'
+import { finalAnswerJson } from '../src/utils/answerConsensus'
+
+test('vision labels retain duplicate OCS indices and leave ordinary links unnumbered', () => {
+  assert.deepEqual(labelQuestionImages(['a', 'b', 'url'], ['a', 'b', 'a']), ['[图片1]、[图片3]', '[图片2]', ''])
+  assert.equal(JSON.parse(finalAnswerJson('[图片2]', { kind: '单选题' })).answer, '[图片2]')
+})
+
+test('completion output keeps unanswered slots through model response normalization', () => {
+  const json = finalAnswerJson('{"answer":["甲","","丙"]}', { kind: '填空题' })
+  assert.equal(JSON.parse(json).answer, '甲######丙')
+})
 
 test('image questions require every image and preserve attachment order', async () => {
   const inline = 'data:image/png;base64,INLINE'

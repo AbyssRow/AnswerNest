@@ -547,7 +547,7 @@ import {
 } from '../utils/urlQuestion'
 import { normalizeAnswerJsonContent } from '../utils/answerNormalize'
 import { buildAnswerChatMessages } from '../utils/answerFewShot'
-import { findImageUrls, loadQuestionFileText, loadQuestionImages, pickAnswerModels, questionHasImages, waitForAttachment } from '../utils/questionAttachments'
+import { findImageUrls, labelQuestionImages, loadQuestionFileText, loadQuestionImages, pickAnswerModels, questionHasImages, waitForAttachment } from '../utils/questionAttachments'
 import { callDecisionModel, decisionCanAnswer } from '../services/decisionApi'
 import { normalizeApiProtocol } from '../services/modelProtocol'
 import { runAnswerWorkflow } from '../services/answerWorkflow'
@@ -1996,9 +1996,12 @@ const enrichAnswerMessages = async (
     return copy
   }
   const imageUrls = [...new Set([...(media.images || []), ...findImageUrls(text)].filter(Boolean))]
+  const labels = labelQuestionImages(imageUrls, media.images || [])
+  if (labels.some(Boolean)) text += '\n图片按下方编号对应题干和选项。若答案本身为图片，原样返回对应的 [图片N] 编号。'
   const parts: any[] = [{ type: 'text', text }]
   const images = await loadQuestionImages(imageUrls, fetchQuestionImageBase64, { signal })
-  for (const data of images) {
+  for (const [index, data] of images.entries()) {
+    if (labels[index]) parts.push({ type: 'text', text: labels[index] })
     parts.push({ type: 'image_url', image_url: { url: data, detail: 'high' } })
   }
   last.content = await prepareVisionRequestContent(parts)
@@ -2759,7 +2762,7 @@ const callModelAPI = async (requestId: string, query: string) => {
     }
     if (isRequestCancelled(requestId)) return
     const answerMedia = {
-      images: [...extraImages, ...findImageUrls(query)],
+      images: extraImages,
       attachImages: hasImages,
       fileText
     }

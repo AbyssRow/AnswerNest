@@ -84,6 +84,9 @@ export const normalizeAnswerAgainstOptions = (
   const raw = (answer || '').trim()
   if (!raw) return ''
   if (isLongFormQuestion(questionType)) return normalizeLongFormAnswer(raw)
+  if (/填空|completion/i.test(questionType || '')) {
+    return raw.split('###').map(part => part.trim()).join('###')
+  }
 
   const map = parseOptionLetterMap(options)
   const parts = raw.includes('###') ? raw.split('###') : [raw]

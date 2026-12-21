@@ -58,6 +58,17 @@ export function waitForAttachment<T>(operation: Promise<T>, signal?: AbortSignal
   })
 }
 
+/** 去重只用于传输。同一份图像数据可以对应多个 OCS 编号。 */
+export function labelQuestionImages(urls: string[], attachments: string[]): string[] {
+  const labels = new Map<string, string[]>()
+  attachments.forEach((url, index) => {
+    const ids = labels.get(url) || []
+    ids.push(`[图片${index + 1}]`)
+    labels.set(url, ids)
+  })
+  return urls.map(url => labels.get(url)?.join('、') || '')
+}
+
 /** 失败的链接最多下载三次；已成功的图片保留，全部就绪后才作答。 */
 export async function loadQuestionImages(
   urls: string[],

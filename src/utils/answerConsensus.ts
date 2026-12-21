@@ -37,6 +37,7 @@ export function extractFinalAnswer(response: string, context: AnswerContext = {}
     try { answer = answerValueText(JSON.parse(match[1]), context) ?? answer } catch { /* ignore malformed fields */ }
   }
   if (answer !== undefined) return longForm ? normalizeLongFormAnswer(answer) : answer.trim()
+  if (/^\[图片[1-9]\d*\](?:\s*###\s*\[图片[1-9]\d*\])*$/.test(text)) return text
   if (/^[{[]/.test(text)) {
     if (!longForm) return ''
     // Bracketed subquestion numbers and mathematical sets can begin valid prose.

@@ -15,6 +15,7 @@ pub struct ServerInfo {
 
 /// 查询请求结构体
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(from = "WireQuery")]
 pub struct QueryRequest {
     pub title: String,
     pub options: Option<String>,
@@ -23,6 +24,53 @@ pub struct QueryRequest {
     /// OCS 图片题优化附带的 data URL 或图片地址。旧配置没有这个字段。
     #[serde(default)]
     pub images: Vec<String>,
+}
+
+// AnswerNest 的配置直接发送替换后的题干，其他 OCS 配置会把它单独放在 suggestion_*。
+#[derive(Deserialize)]
+struct WireQuery {
+    title: String,
+    options: Option<String>,
+    #[serde(rename = "type")]
+    query_type: Option<String>,
+    suggestion_title: Option<String>,
+    suggestion_options: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_images")]
+    images: Vec<String>,
+}
+
+fn deserialize_images<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Images {
+        List(Vec<String>),
+        Text(String),
+    }
+    let images = match Option::<Images>::deserialize(d)? {
+        None => Vec::new(),
+        Some(Images::List(items)) => items,
+        Some(Images::Text(text)) if text.trim().is_empty() => Vec::new(),
+        Some(Images::Text(text)) => text.trim().split(",data:").enumerate()
+            .map(|(i, part)| if i == 0 { part.to_owned() } else { format!("data:{part}") })
+            .collect(),
+    };
+    // Removing an empty slot would silently change every subsequent image number.
+    if images.iter().any(|s| s.trim().is_empty()) {
+        return Err(serde::de::Error::custom("empty OCS image slot"));
+    }
+    Ok(images)
+}
+
+impl From<WireQuery> for QueryRequest {
+    fn from(raw: WireQuery) -> Self {
+        let use_suggestion = |s: &String| !raw.images.is_empty() && !s.trim().is_empty();
+        Self {
+            title: raw.suggestion_title.filter(use_suggestion).unwrap_or(raw.title),
+            options: raw.suggestion_options.filter(use_suggestion).or(raw.options),
+            query_type: raw.query_type,
+            images: raw.images,
+        }
+    }
 }
 
 /// 模型调用响应请求结构体

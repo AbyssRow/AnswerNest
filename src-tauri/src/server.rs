@@ -502,6 +502,7 @@ async fn wait_and_store_ai_answer(
             let before_norm = extracted_answer.clone();
             extracted_answer = normalize_answer_for_question(
                 &extracted_answer,
+                &request.title,
                 request.options.as_deref(),
                 request.query_type.as_deref(),
             );
@@ -587,6 +588,7 @@ async fn resolve_query_with_same_question_check(
                 .map(|m| {
                     let answer = normalize_answer_for_question(
                         &m.answer,
+                        &request.title,
                         request.options.as_deref(),
                         request.query_type.as_deref(),
                     );
@@ -659,6 +661,7 @@ async fn resolve_query_with_same_question_check(
                     if let Some(matched) = candidates.iter().find(|c| c.id == matched_id).cloned() {
                         let answer = normalize_answer_for_question(
                             &matched.answer,
+                            &request.title,
                             request.options.as_deref(),
                             request.query_type.as_deref(),
                         );
@@ -710,6 +713,7 @@ async fn resolve_query_with_same_question_check(
                     {
                         let answer = normalize_answer_for_question(
                             &matched.answer,
+                            &request.title,
                             request.options.as_deref(),
                             request.query_type.as_deref(),
                         );
@@ -1607,11 +1611,42 @@ fn normalize_long_form_answer(answer: &str) -> String {
     result.trim().to_string()
 }
 
-fn normalize_answer_for_question(answer: &str, options: Option<&str>, query_type: Option<&str>) -> String {
-    if query_type.and_then(detect_question_kind) == Some(QuestionKind::General) {
-        normalize_long_form_answer(answer)
-    } else {
-        normalize_answer_against_options(answer, options)
+// OCS 多空题按 ### 拆分。仅在空数吻合时推断分隔符，保留未作答的位置。
+fn normalize_completion(answer: &str, title: &str) -> String {
+    let raw = answer.trim();
+    if raw.contains("###") {
+        return raw.split("###").map(str::trim).collect::<Vec<_>>().join("###");
+    }
+    static BLANK: OnceLock<Regex> = OnceLock::new();
+    let count = BLANK.get_or_init(|| Regex::new(r"_{2,}|（\s*）|\(\s*\)").unwrap())
+        .find_iter(title).count();
+    if count < 2 {
+        return raw.to_owned();
+    }
+    let fields: Vec<_> = raw.split([';', '；']).map(str::trim).collect();
+    if fields.len() == count {
+        return fields.join("###");
+    }
+    // Skip grouped numbers such as 1,234.50 before looking for commas.
+    static TOKEN: OnceLock<Regex> = OnceLock::new();
+    let token = TOKEN.get_or_init(|| Regex::new(r"[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[,，]").unwrap());
+    let mut parts = Vec::new();
+    for field in fields {
+        let mut start = 0;
+        for m in token.find_iter(field).filter(|m| matches!(m.as_str(), "," | "，")) {
+            parts.push(field[start..m.start()].trim());
+            start = m.end();
+        }
+        parts.push(field[start..].trim());
+    }
+    if parts.len() == count { parts.join("###") } else { raw.to_owned() }
+}
+
+fn normalize_answer_for_question(answer: &str, title: &str, options: Option<&str>, query_type: Option<&str>) -> String {
+    match query_type.and_then(detect_question_kind) {
+        Some(QuestionKind::General) => normalize_long_form_answer(answer),
+        Some(QuestionKind::Completion) => normalize_completion(answer, title),
+        _ => normalize_answer_against_options(answer, options),
     }
 }
 
@@ -1906,13 +1941,13 @@ mod same_question_tests {
             assert!(!prompt.contains("不要"));
             assert!(!prompt.contains("禁止"));
             assert!(!prompt.contains("作答示例"));
-            let normalized = normalize_answer_for_question("A. 先解释甲。###B. 再解释乙。", Some("A. 补充材料"), Some(kind));
+            let normalized = normalize_answer_for_question("A. 先解释甲。###B. 再解释乙。", "", Some("A. 补充材料"), Some(kind));
             assert_eq!(normalized, "A. 先解释甲。\nB. 再解释乙。");
         }
         let code = "使用 `###` 字面量。\n```txt\n甲###乙\n```";
-        assert_eq!(normalize_answer_for_question(code, None, Some("问答题")), code);
-        assert_eq!(normalize_answer_for_question("甲###乙", None, Some("completion")), "甲###乙");
-        assert_eq!(normalize_answer_for_question("AB", Some("A. 甲\nB. 乙"), Some("multiple")), "甲###乙");
+        assert_eq!(normalize_answer_for_question(code, "", None, Some("问答题")), code);
+        assert_eq!(normalize_answer_for_question("甲###乙", "", None, Some("completion")), "甲###乙");
+        assert_eq!(normalize_answer_for_question("AB", "", Some("A. 甲\nB. 乙"), Some("multiple")), "甲###乙");
     }
 
     #[test]
@@ -1971,6 +2006,32 @@ mod same_question_tests {
         // 只处理 HEAD，不会吞掉真正的查询
         let post = warp::test::request().method("POST").path("/query").reply(&route).await;
         assert_ne!(post.status(), 200);
+    }
+
+    #[test]
+    fn completion_preserves_blank_positions_numbers_and_ambiguous_text() {
+        use super::normalize_completion;
+        assert_eq!(normalize_completion("北京；上海，广州", "（ ）和( )、____"), "北京###上海###广州");
+        assert_eq!(normalize_completion("甲， ，丙", "__ __ __"), "甲######丙");
+        assert_eq!(normalize_completion("甲 ### ### 丙", ""), "甲######丙");
+        assert_eq!(normalize_completion("-1,234.50，2,000", "__ __"), "-1,234.50###2,000");
+        assert_eq!(normalize_completion("1,000", "__ __"), "1,000");
+        assert_eq!(normalize_completion("甲，乙", "___"), "甲，乙");
+        assert_eq!(normalize_completion("甲，乙，丙", "__ __"), "甲，乙，丙");
+        assert_eq!(normalize_completion("甲，乙；丙", "__ __"), "甲，乙###丙");
+    }
+
+    #[test]
+    fn ocs_suggestions_and_string_images_keep_their_indices() {
+        let req: super::QueryRequest = serde_json::from_str(r#"{"title":"raw","options":"raw options",
+            "suggestion_title":"[图片2]","suggestion_options":"[图片1]",
+            "images":"data:image/png;base64,AAAA,data:image/png;base64,BBBB"}"#).unwrap();
+        assert_eq!(req.title, "[图片2]");
+        assert_eq!(req.options.as_deref(), Some("[图片1]"));
+        assert_eq!(req.images, ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"]);
+        let req: super::QueryRequest = serde_json::from_str(r#"{"title":"raw","suggestion_title":"unused","images":""}"#).unwrap();
+        assert_eq!(req.title, "raw");
+        assert!(serde_json::from_str::<super::QueryRequest>(r#"{"title":"x","images":["","x"]}"#).is_err());
     }
 
     #[test]

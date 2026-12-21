@@ -36,6 +36,7 @@ AnswerNest 把原项目里依赖作者服务器、带推广性质的部分都去
 1. 设置 → 模型设置 → 点右上角 **+**，选一个提供商，填 API Key
 2. 添加模型（或选已有的），在列表里勾选用于**答题**的模型
 3. 回到首页点**启动**，复制弹出的 OCS 题库配置，粘贴到 OCS 的题库设置里
+4. 处理图片题时，在 OCS 的「通用 → 全局设置 → 高级设置」打开「图片题优化」，并选择支持视觉的模型。旧版只保存了图片指纹的题目，需要 OCS 再次提交同一道题和相同图片，才能补回附件。
 
 ### 在 Windows 与 Mac 之间迁移配置
 
@@ -61,15 +62,15 @@ macOS 版本号为安装包的最低部署目标，较旧系统的兼容性仍�
 
 ## 安装方法
 
-前往 [最新 Release](https://github.com/AbyssRow/AnswerNest/releases/latest) 下载对应平台的安装包。当前版本为 **1.4.1**：
+前往 [最新 Release](https://github.com/AbyssRow/AnswerNest/releases/latest) 下载对应平台的安装包。当前版本为 **1.4.2**：
 
 | 平台 | 下载 |
 | --- | --- |
-| Windows x64 | [AnswerNest_1.4.1_x64-setup.exe](https://github.com/AbyssRow/AnswerNest/releases/download/v1.4.1/AnswerNest_1.4.1_x64-setup.exe) |
-| Intel Mac | [AnswerNest_1.4.1_x64.dmg](https://github.com/AbyssRow/AnswerNest/releases/download/v1.4.1/AnswerNest_1.4.1_x64.dmg) |
-| Apple Silicon Mac（M 系列） | [AnswerNest_1.4.1_aarch64.dmg](https://github.com/AbyssRow/AnswerNest/releases/download/v1.4.1/AnswerNest_1.4.1_aarch64.dmg) |
+| Windows x64 | [AnswerNest_1.4.2_x64-setup.exe](https://github.com/AbyssRow/AnswerNest/releases/download/v1.4.2/AnswerNest_1.4.2_x64-setup.exe) |
+| Intel Mac | [AnswerNest_1.4.2_x64.dmg](https://github.com/AbyssRow/AnswerNest/releases/download/v1.4.2/AnswerNest_1.4.2_x64.dmg) |
+| Apple Silicon Mac（M 系列） | [AnswerNest_1.4.2_aarch64.dmg](https://github.com/AbyssRow/AnswerNest/releases/download/v1.4.2/AnswerNest_1.4.2_aarch64.dmg) |
 
-Release 同时提供 [SHA256SUMS.txt](https://github.com/AbyssRow/AnswerNest/releases/download/v1.4.1/SHA256SUMS.txt)，可用于核对下载文件的 SHA-256。
+Release 同时提供 [SHA256SUMS.txt](https://github.com/AbyssRow/AnswerNest/releases/download/v1.4.2/SHA256SUMS.txt)，可用于核对下载文件的 SHA-256。
 
 ### Windows
 
